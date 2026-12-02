@@ -11,8 +11,8 @@
    - Dopo uno scarico, se il residuo è sotto mezza porzione o sotto la soglia % della confezione, si propone di azzerare. */
 var DispensaCore = (function () {
   "use strict";
-  var VERSIONE = "v0.2";
-  var DATA_VERSIONE = "28/11/2026";
+  var VERSIONE = "v0.3";
+  var DATA_VERSIONE = "02/12/2026";
 
   /* Schema delle tabelle (anche intestazioni del Foglio). Colonne nuove SOLO in fondo. Tipo: n numero, b sì/no, j JSON. */
   var SCHEMA = {
@@ -23,9 +23,12 @@ var DispensaCore = (function () {
     pasti: [["id"], ["ts"], ["data"], ["pasto"], ["art"], ["nome"], ["qta", "n"], ["unita"], ["dove"], ["kcal", "n"], ["c", "n"], ["p", "n"], ["f", "n"],
       ["costo", "n"], ["risparmio", "n"], ["fornitore"], ["nota"]],
     diario: [["data"], ["kcal", "n"], ["c", "n"], ["p", "n"], ["f", "n"], ["fonte"]],
-    config: [["chiave"], ["valore", "j"]]
+    config: [["chiave"], ["valore", "j"]],
+    attivita: [["id"], ["ts"], ["data"], ["tipo"], ["minuti", "n"], ["watt", "n"], ["kcal", "n"], ["nota"]],
+    obiettivi: [["dal"], ["kcal", "n"], ["cMin", "n"], ["cMax", "n"], ["pMin", "n"], ["pMax", "n"], ["fMin", "n"], ["fMax", "n"]]
   };
-  var CHIAVE = { articoli: "id", movimenti: "id", pasti: "id", diario: "data", config: "chiave" };
+  var CHIAVE = { articoli: "id", prezzi: "id", movimenti: "id", pasti: "id", diario: "data", config: "chiave", attivita: "id", obiettivi: "dal" };
+  var ATTIVITA = [["palestra", "Palestra"], ["bici", "Bici"], ["altro", "Altro"]];
 
   var PASTI = ["Colazione", "Pranzo", "Merenda", "Cena", "Spuntini", "Bici"];
   var DOVE = [["casa", "Casa"], ["lavoro", "Lavoro"], ["miei", "Dai miei"], ["fuori", "Fuori"]];
@@ -34,7 +37,8 @@ var DispensaCore = (function () {
     obiettivoKcal: 2400, obiettivoC: 330, obiettivoP: 130, obiettivoF: 65,
     sogliaAzzeraPct: 5,        // % della confezione sotto cui proporre l'azzeramento (oltre a mezza porzione)
     mesiCostoMedio: 12,
-    pastoDefault: "auto"       // auto: in base all'ora
+    pastoDefault: "auto",      // auto: in base all'ora
+    kcalMinPalestra: 4         // kcal al minuto in palestra (serie pesanti con recuperi lunghi)
   };
 
   /* ---------- utilità ---------- */
@@ -102,6 +106,23 @@ var DispensaCore = (function () {
     return t;
   }
 
+  /* Obiettivo valido in una data: l'ultimo con "dal" <= data. Cambiare obiettivi da una data in poi non tocca i giorni prima. */
+  function obiettivoDel(obiettivi, cfg, data) {
+    var o = (obiettivi || []).filter(function (x) { return String(x.dal) <= data; }).sort(function (a, b) { return a.dal < b.dal ? 1 : -1; })[0];
+    if (o) return { dal: o.dal, kcal: num(o.kcal), cMin: num(o.cMin), cMax: num(o.cMax), pMin: num(o.pMin), pMax: num(o.pMax), fMin: num(o.fMin), fMax: num(o.fMax) };
+    cfg = cfg || DEF_CFG;
+    return { dal: null, kcal: num(cfg.obiettivoKcal), cMin: num(cfg.obiettivoC) * 0.9, cMax: num(cfg.obiettivoC) * 1.1, pMin: num(cfg.obiettivoP) * 0.9, pMax: num(cfg.obiettivoP) * 1.1, fMin: num(cfg.obiettivoF) * 0.85, fMax: num(cfg.obiettivoF) * 1.15 };
+  }
+  function kcalAttivita(a, cfg) {      // kcal inserite a mano vincono; altrimenti palestra = minuti × kcal/min, bici = kJ (watt × secondi / 1000)
+    if (num(a.kcal) > 0 && a.manuale) return Math.round(num(a.kcal));
+    if (a.tipo === "palestra" && num(a.minuti) > 0) return Math.round(num(a.minuti) * num((cfg || DEF_CFG).kcalMinPalestra || 4));
+    if (a.tipo === "bici" && num(a.minuti) > 0 && num(a.watt) > 0) return Math.round(num(a.watt) * num(a.minuti) * 60 / 1000);
+    return Math.round(num(a.kcal));
+  }
+  function attivitaGiorno(attivita, data) {
+    return (attivita || []).filter(function (x) { return String(x.data) === data; }).reduce(function (s, x) { return s + num(x.kcal); }, 0);
+  }
+
   /* ---------- operazioni (scrivono nell'archivio) ---------- */
   function create(env) {
     var S = env.store;
@@ -121,8 +142,9 @@ var DispensaCore = (function () {
         var da = p && p.daData ? p.daData : oggiMeno(oggi(), 4);
         return {
           articoli: S.rows("articoli"), prezzi: S.rows("prezzi"), movimenti: S.rows("movimenti"),
-          pasti: S.rows("pasti").filter(function (x) { return x.data >= da; }),
-          diario: S.rows("diario"), config: cfg(), oggi: oggi(), versione: VERSIONE
+          pasti: p && p.tuttiPasti ? S.rows("pasti") : S.rows("pasti").filter(function (x) { return x.data >= da; }),
+          diario: S.rows("diario"), config: cfg(), oggi: oggi(), versione: VERSIONE,
+          attivita: S.rows("attivita") || [], obiettivi: S.rows("obiettivi") || []
         };
       },
       aggiungiPasto: function (p) {
@@ -189,6 +211,22 @@ var DispensaCore = (function () {
         if (c.attivo === "") c.attivo = true;
         S.set("articoli", c.id, c); return { articolo: c };
       },
+      salvaAttivita: function (p) {
+        var c = cfg(), data = p.data || oggi();
+        if (!p.tipo) throw err("Scegli il tipo");
+        var row = { id: p.id || env.uuid(), ts: nowTs(), data: data, tipo: p.tipo, minuti: num(p.minuti) || "", watt: num(p.watt) || "", kcal: 0, nota: p.nota || "" };
+        row.kcal = kcalAttivita({ tipo: p.tipo, minuti: p.minuti, watt: p.watt, kcal: p.kcal, manuale: num(p.kcal) > 0 }, c);
+        if (!(row.kcal > 0)) throw err("Servono minuti (palestra), watt e minuti (bici) o le kcal");
+        S.set("attivita", row.id, row); return { attivita: row };
+      },
+      eliminaAttivita: function (p) { S.del("attivita", p.id); return { ok: true }; },
+      salvaObiettivo: function (p) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(p.dal || "")) throw err("Data non valida");
+        var o = { dal: p.dal }; ["kcal", "cMin", "cMax", "pMin", "pMax", "fMin", "fMax"].forEach(function (k) { o[k] = num(p[k]); });
+        if (!(o.kcal > 0)) throw err("Manca il target kcal");
+        S.set("obiettivi", o.dal, o); return { obiettivo: o };
+      },
+      eliminaObiettivo: function (p) { S.del("obiettivi", p.dal); return { ok: true }; },
       salvaConfig: function (p) { S.set("config", p.chiave, { chiave: p.chiave, valore: p.valore }); return { config: cfg() }; },
       importa: function (p) {         // primo caricamento del Foglio (solo tabelle vuote o con sostituisci)
         var t = p.tabella; if (!SCHEMA[t]) throw err("Tabella sconosciuta");
@@ -203,9 +241,9 @@ var DispensaCore = (function () {
   }
 
   return {
-    VERSIONE: VERSIONE, DATA_VERSIONE: DATA_VERSIONE, SCHEMA: SCHEMA, CHIAVE: CHIAVE, PASTI: PASTI, DOVE: DOVE, ZONE: ZONE, DEF_CFG: DEF_CFG,
+    VERSIONE: VERSIONE, DATA_VERSIONE: DATA_VERSIONE, SCHEMA: SCHEMA, CHIAVE: CHIAVE, PASTI: PASTI, DOVE: DOVE, ZONE: ZONE, DEF_CFG: DEF_CFG, ATTIVITA: ATTIVITA,
     create: create,
-    calc: { macro: macro, giacenze: giacenze, costiMedi: costiMedi, stato: stato, daComprare: daComprare, proponiAzzera: proponiAzzera, totaliGiorno: totaliGiorno, r1: r1, r2: r2 }
+    calc: { macro: macro, giacenze: giacenze, costiMedi: costiMedi, stato: stato, daComprare: daComprare, proponiAzzera: proponiAzzera, totaliGiorno: totaliGiorno, obiettivoDel: obiettivoDel, kcalAttivita: kcalAttivita, attivitaGiorno: attivitaGiorno, r1: r1, r2: r2 }
   };
 })();
 if (typeof module !== "undefined") module.exports = DispensaCore;

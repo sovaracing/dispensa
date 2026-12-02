@@ -8,6 +8,7 @@ var EnvProva = (function () {
     if (DB) return DB;
     try { var s = localStorage.getItem(KEY); if (s) DB = JSON.parse(s); } catch (e) { memoria = true; }
     if (!DB) azzera();
+    ["attivita", "obiettivi", "pasti", "config"].forEach(function (t) { if (!DB[t]) DB[t] = []; });
     return DB;
   }
   function salva() { if (memoria) return; try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memoria = true; } }
