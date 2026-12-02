@@ -87,7 +87,7 @@ var EnvSupa = (function () {
   };
   return {
     env: env, TAB: TAB, caricaTutto: caricaTutto, stato: stato, svuota: svuota,
-    init: function (url, key) { sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" } }); return sb; },
+    init: function (url, key) { sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" } }); return sb; },
     client: function () { return sb; },
     onStato: function (f) { ascolta = f; }
   };

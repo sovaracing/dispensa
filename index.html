@@ -716,7 +716,9 @@ function vAltro() {
   if (MODO === "supa") {
     var s = EnvSupa.stato();
     h += '<div class="small">Accesso come <b>' + esc(UTENTE || "") + '</b>. ' + (s.errore ? '<span style="color:var(--bad)">Salvataggio non riuscito: ' + esc(s.errore) + '</span>' : s.inCoda ? s.inCoda + " modifiche da salvare." : "Tutto salvato.") + '</div>' +
-      '<div class="row" style="margin-top:10px"><button onclick="EnvSupa.svuota();toast(\'Riprovo\')">Riprova salvataggio</button><button onclick="esci()">Esci</button></div>';
+      '<div class="row" style="margin-top:10px"><button onclick="EnvSupa.svuota();toast(\'Riprovo\')">Riprova salvataggio</button><button onclick="esci()">Esci</button></div>' +
+      '<div class="f" style="margin-top:14px"><label>Password per entrare dagli altri dispositivi (min. 8 caratteri)</label><input id="npw" type="password" autocomplete="new-password"></div>' +
+      '<button onclick="impostaPassword()">Salva password</button>';
     if (CFG.foglioUrl && !D.articoli.length) h += '<div style="margin-top:14px"><b>Primo avvio</b><div class="small mute" style="margin:4px 0 8px">Il database è vuoto: copio tutto dal Foglio Google (serve la vecchia chiave, già salvata su questo dispositivo).</div><button class="pri" onclick="importaDalFoglio()">Copia i dati dal Foglio</button></div>';
   } else h += '<div class="small">Modalità prova: dati su questo dispositivo.</div><button style="margin-top:8px" onclick="conferma(\'Ripartire dai dati iniziali?\',function(){EnvProva.azzera();ricarica();toast(\'Ripartito\')})">Azzera prova</button>';
   return h + '</div>';
@@ -760,37 +762,35 @@ function toast(msg, azioni) {
 
 /* ---------- accesso e avvio ---------- */
 var UTENTE = null;
-function schermataLogin(msg, inviato) {
+function schermataLogin(msg) {
   $("#nav").innerHTML = ""; $("#top").innerHTML = '<h1>Dispensa</h1>';
-  var em = esc((inviato || CFG.email || ""));
   $("#app").innerHTML = '<div class="login"><div class="card"><h3>Accedi</h3>' +
-    (inviato
-      ? '<div class="small mute" style="margin-bottom:12px">Ti ho mandato una mail a ' + em + ' con un codice. Scrivilo qui.</div>' +
-        '<div class="f"><label>Codice</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="10" style="font-size:24px;letter-spacing:4px;text-align:center"></div>' +
-        '<button class="pri" style="width:100%;height:50px" onclick="verificaCodice(\'' + em + '\')">Entra</button>' +
-        '<button style="width:100%;margin-top:10px" onclick="schermataLogin()">Rimanda la mail</button>'
-      : '<div class="small mute" style="margin-bottom:12px">Ti mando una mail con un codice da scrivere qui. Serve una volta per dispositivo.</div>' +
-        '<div class="f"><label>Email</label><input id="em" type="email" autocomplete="email" value="' + em + '"></div>' +
-        '<button class="pri" style="width:100%;height:50px" onclick="mandaLink()">Mandami il codice</button>' +
-        '<button style="width:100%;margin-top:10px" onclick="schermataLogin(\'\', $(\'#em\').value.trim())">Ho già il codice</button>') +
+    '<div class="f"><label>Email</label><input id="em" type="email" autocomplete="username" value="' + esc(CFG.email || "") + '"></div>' +
+    '<div class="f"><label>Password</label><input id="pw" type="password" autocomplete="current-password" onkeydown="if(event.key===\'Enter\')entraPassword()"></div>' +
+    '<button class="pri" style="width:100%;height:50px" onclick="entraPassword()">Entra</button>' +
+    '<div class="small mute" style="margin:16px 0 8px">Non hai ancora la password? Ti mando un link via email: aprilo nello stesso browser dove usi l\'app.</div>' +
+    '<button style="width:100%" onclick="mandaLink()">Mandami il link</button>' +
     (msg ? '<div class="small" style="margin-top:12px">' + esc(msg) + '</div>' : "") + '</div></div>';
-  var f = $("#otp"); if (f) f.focus();
+}
+function entraPassword() {
+  var em = $("#em").value.trim(), pw = $("#pw").value;
+  if (!pw) { toast("Scrivi la password"); return; }
+  EnvSupa.client().auth.signInWithPassword({ email: em, password: pw }).then(function (r) {
+    if (r.error) { schermataLogin(/invalid/i.test(r.error.message) ? "Email o password sbagliate." : "Errore: " + r.error.message); return; }
+    UTENTE = r.data.user.email; avviaDati();
+  });
 }
 function mandaLink() {
   var em = $("#em").value.trim();
   EnvSupa.client().auth.signInWithOtp({ email: em, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } })
     .then(function (r) {
-      if (r.error) { schermataLogin(/rate limit/i.test(r.error.message) ? "Troppe mail in poco tempo: riprova tra un'ora (o usa un codice già ricevuto)." : "Errore: " + r.error.message); return; }
-      schermataLogin("", em);
+      schermataLogin(r.error ? (/rate limit/i.test(r.error.message) ? "Troppe mail in poco tempo: riprova tra un'ora." : "Errore: " + r.error.message) : "Link inviato a " + em + ".");
     });
 }
-function verificaCodice(em) {
-  var t = ($("#otp").value || "").replace(/\D/g, "");
-  if (t.length < 6) { toast("Scrivi il codice della mail"); return; }
-  EnvSupa.client().auth.verifyOtp({ email: em, token: t, type: "email" }).then(function (r) {
-    if (r.error) { schermataLogin("Codice non valido o scaduto: chiedine uno nuovo.", em); return; }
-    UTENTE = r.data.user.email; avviaDati();
-  });
+function impostaPassword() {
+  var pw = $("#npw").value;
+  if (!pw || pw.length < 8) { toast("Almeno 8 caratteri"); return; }
+  EnvSupa.client().auth.updateUser({ password: pw }).then(function (r) { $("#npw").value = ""; toast(r.error ? "Errore: " + r.error.message : "Password salvata"); });
 }
 function esci() { EnvSupa.client().auth.signOut().then(function () { location.reload(); }); }
 function avviaDati() {
