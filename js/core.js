@@ -18,7 +18,7 @@ var DispensaCore = (function () {
   var SCHEMA = {
     articoli: [["id"], ["nome"], ["cat"], ["zona"], ["unita"], ["formato", "n"], ["porzione", "n"], ["gPezzo", "n"], ["kcal", "n"], ["c", "n"], ["p", "n"], ["f", "n"],
       ["fornitore"], ["sempre", "b"], ["scortaMin", "n"], ["lotto", "n"], ["consumoSett", "n"], ["rxScontrino"], ["rxMfp"], ["attivo", "b"], ["note"]],
-    prezzi: [["data"], ["art"], ["fornitore"], ["descr"], ["qta", "n"], ["prezzoConf", "n"], ["prezzoKg", "n"], ["prezzoPz", "n"], ["doc"]],
+    prezzi: [["data"], ["art"], ["fornitore"], ["descr"], ["qta", "n"], ["prezzoConf", "n"], ["prezzoKg", "n"], ["prezzoPz", "n"], ["doc"], ["id"]],
     movimenti: [["id"], ["ts"], ["data"], ["art"], ["dove"], ["tipo"], ["qta", "n"], ["prezzo", "n"], ["fornitore"], ["rif"], ["nota"]],
     pasti: [["id"], ["ts"], ["data"], ["pasto"], ["art"], ["nome"], ["qta", "n"], ["unita"], ["dove"], ["kcal", "n"], ["c", "n"], ["p", "n"], ["f", "n"],
       ["costo", "n"], ["risparmio", "n"], ["fornitore"], ["nota"]],
